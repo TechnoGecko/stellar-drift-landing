@@ -1,4 +1,4 @@
-/* Stellar Drift shared scripts: starfield, fade-ins, waveform, rotating headline, forms */
+/* Stellar Drift shared scripts: starfield, tilt, cursor, fade-ins, waveform, rotating headline, forms */
 (function() {
   var motionQuery = window.matchMedia("(prefers-reduced-motion: reduce)");
   var reduceMotion = motionQuery.matches;
@@ -151,6 +151,191 @@
 
     resize();
     if (reduceMotion) render(); else start();
+
+    /* ---------- Tilt: on phones, tilting steers the stars the way the mouse does on desktop ---------- */
+    var TILT_RANGE = 25;           // degrees away from how the phone is held that reach the screen edge
+    var TILT_KEY = "stellar-tilt";
+    var restX = null, restY = null, lastAngle = 0;
+    var clampUnit = function(n) { return Math.max(-1, Math.min(1, n)); };
+
+    var onTilt = function(e) {
+      if (e.beta === null || e.gamma === null) return;
+      var angle = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
+      var x = e.gamma, y = e.beta;
+      if (angle === 90) { x = e.beta; y = -e.gamma; }
+      else if (angle === 270 || angle === -90) { x = -e.beta; y = e.gamma; }
+      if (restX === null || angle !== lastAngle) { restX = x; restY = y; lastAngle = angle; }
+      // "Straight ahead" slowly follows however the phone is being held
+      restX += (x - restX) * 0.004;
+      restY += (y - restY) * 0.004;
+      targetMX = clampUnit((x - restX) / TILT_RANGE) * W / 2;
+      targetMY = clampUnit((y - restY) / TILT_RANGE) * H / 2;
+    };
+    var listenForTilt = function() { window.addEventListener("deviceorientation", onTilt); };
+
+    var dismissTilt = function() { try { localStorage.setItem(TILT_KEY, "dismissed"); } catch (e) {} };
+    var tiltDismissed = function() { try { return localStorage.getItem(TILT_KEY) === "dismissed"; } catch (e) { return false; } };
+
+    // iPhones only share motion after a tap and a system dialog, so offer it instead of springing it on people
+    var showTiltPrompt = function() {
+      if (tiltDismissed()) return;
+      var prompt = document.createElement("div");
+      prompt.className = "tilt-prompt";
+      var enable = document.createElement("button");
+      enable.type = "button";
+      enable.className = "tilt-enable";
+      enable.textContent = "✦ Tilt to move the stars";
+      var dismiss = document.createElement("button");
+      dismiss.type = "button";
+      dismiss.className = "tilt-dismiss";
+      dismiss.setAttribute("aria-label", "No thanks");
+      dismiss.textContent = "×";
+      enable.addEventListener("click", function() {
+        DeviceOrientationEvent.requestPermission().then(function(result) {
+          if (result === "granted") listenForTilt(); else dismissTilt();
+        }).catch(function() {}).then(function() { prompt.remove(); });
+      });
+      dismiss.addEventListener("click", function() {
+        dismissTilt();
+        prompt.remove();
+      });
+      prompt.appendChild(enable);
+      prompt.appendChild(dismiss);
+      document.body.appendChild(prompt);
+    };
+
+    var isTouchOnly = window.matchMedia("(hover: none) and (pointer: coarse)").matches;
+    if (!reduceMotion && isTouchOnly && (sky.mouse || sky.tilt) && "DeviceOrientationEvent" in window) {
+      if (typeof DeviceOrientationEvent.requestPermission !== "function") {
+        listenForTilt();
+      } else {
+        // Without a tap this can't open a dialog: it says yes if motion is available or was already
+        // allowed, and refuses on an iPhone that hasn't been asked yet
+        DeviceOrientationEvent.requestPermission().then(function(result) {
+          if (result === "granted") listenForTilt();
+        }).catch(showTiltPrompt);
+      }
+    }
+  }
+
+  /* ---------- Cursor (mouse only): a thin ring trailing a small drop of star particles ---------- */
+  if (window.matchMedia("(hover: hover) and (pointer: fine)").matches) {
+    var RING_SIZE = 16, RING_SIZE_LINK = 24, RING_SIZE_PRESSED = 11;
+    var MAX_TRAIL = 70;
+    var root = document.documentElement;
+    var curCanvas = document.createElement("canvas");
+    curCanvas.className = "cursor-canvas";
+    curCanvas.setAttribute("aria-hidden", "true");
+    var cur = curCanvas.getContext("2d");
+    var accent = getComputedStyle(document.body).getPropertyValue("--accent").trim();
+    var ptrX = 0, ptrY = 0, lastPtrX = 0, lastPtrY = 0, ringX = 0, ringY = 0, ringSize = RING_SIZE;
+    var ptrVisible = false, overField = false, overLink = false, pressed = false, curRunning = false, curFrame = 0;
+    var trail = [], drop = [];
+    for (var d = 0; d < 6; d++) {
+      drop.push({ angle: Math.random() * Math.PI * 2, dist: Math.random() * 4 + 1.5,
+        r: Math.random() * 0.6 + 0.4, spin: (Math.random() - 0.5) * 0.04, phase: Math.random() * Math.PI * 2 });
+    }
+
+    var sizeCursor = function() {
+      var dpr = window.devicePixelRatio || 1;
+      curCanvas.width = window.innerWidth * dpr;
+      curCanvas.height = window.innerHeight * dpr;
+      cur.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    var star = function(x, y, r, alpha) {
+      cur.globalAlpha = alpha;
+      cur.beginPath();
+      cur.arc(x, y, r, 0, Math.PI * 2);
+      cur.fill();
+    };
+
+    var drawCursor = function() {
+      curFrame++;
+      var showing = ptrVisible && !overField;
+      cur.clearRect(0, 0, window.innerWidth, window.innerHeight);
+      cur.fillStyle = "#f8f7f4";
+
+      // Moving sheds stars, which slowly fall away and fade
+      var moved = Math.sqrt(Math.pow(ptrX - lastPtrX, 2) + Math.pow(ptrY - lastPtrY, 2));
+      var shed = showing ? Math.min(4, Math.floor(moved / 8)) : 0;
+      for (var s = 0; s < shed && trail.length < MAX_TRAIL; s++) {
+        var along = Math.random();
+        trail.push({ x: lastPtrX + (ptrX - lastPtrX) * along + (Math.random() - 0.5) * 6,
+          y: lastPtrY + (ptrY - lastPtrY) * along + (Math.random() - 0.5) * 6,
+          vx: (Math.random() - 0.5) * 0.35, vy: Math.random() * 0.25, r: Math.random() * 0.9 + 0.3, life: 1 });
+      }
+      lastPtrX = ptrX; lastPtrY = ptrY;
+      for (var t = trail.length - 1; t >= 0; t--) {
+        var p = trail[t];
+        p.x += p.vx; p.y += p.vy; p.vy += 0.012; p.life -= 0.025;
+        if (p.life <= 0) trail.splice(t, 1);
+        else star(p.x, p.y, p.r, p.life * 0.8);
+      }
+
+      if (showing) {
+        for (var i = 0; i < drop.length; i++) {
+          var o = drop[i];
+          o.angle += o.spin;
+          star(ptrX + Math.cos(o.angle) * o.dist, ptrY + Math.sin(o.angle) * o.dist, o.r,
+            0.55 + Math.sin(curFrame * 0.06 + o.phase) * 0.3);
+        }
+        star(ptrX, ptrY, 1.3, 1);
+        ringX += (ptrX - ringX) * 0.2;
+        ringY += (ptrY - ringY) * 0.2;
+        ringSize += ((pressed ? RING_SIZE_PRESSED : overLink ? RING_SIZE_LINK : RING_SIZE) - ringSize) * 0.2;
+        cur.globalAlpha = overLink ? 0.9 : 0.5;
+        cur.strokeStyle = overLink ? accent : "#f8f7f4";
+        cur.lineWidth = 1;
+        cur.beginPath();
+        cur.arc(ringX, ringY, ringSize, 0, Math.PI * 2);
+        cur.stroke();
+      }
+      cur.globalAlpha = 1;
+
+      if (showing || trail.length) requestAnimationFrame(drawCursor);
+      else curRunning = false;
+    };
+
+    var runCursor = function() {
+      if (curRunning) return;
+      curRunning = true;
+      requestAnimationFrame(drawCursor);
+    };
+
+    var restoreNativeCursor = function() {
+      ptrVisible = false;
+      root.classList.remove("fancy-cursor");
+    };
+
+    window.addEventListener("pointermove", function(e) {
+      if (reduceMotion) return;
+      if (e.pointerType !== "mouse") { restoreNativeCursor(); return; }
+      if (!curCanvas.parentNode) {
+        sizeCursor();
+        document.body.appendChild(curCanvas);
+        ringX = lastPtrX = e.clientX;
+        ringY = lastPtrY = e.clientY;
+      }
+      // The real cursor only hides once this one is ready to replace it
+      root.classList.add("fancy-cursor");
+      if (!ptrVisible) { lastPtrX = ringX = e.clientX; lastPtrY = ringY = e.clientY; }
+      ptrX = e.clientX;
+      ptrY = e.clientY;
+      ptrVisible = true;
+      var el = e.target && e.target.closest ? e.target : null;
+      overField = !!(el && el.closest("input, textarea, select"));
+      overLink = !!(el && el.closest("a, button, label, summary"));
+      runCursor();
+    }, { passive: true });
+    window.addEventListener("pointerdown", function(e) {
+      if (e.pointerType === "mouse") pressed = true; else restoreNativeCursor();
+    }, { passive: true });
+    window.addEventListener("pointerup", function() { pressed = false; }, { passive: true });
+    window.addEventListener("resize", function() { if (curCanvas.parentNode) sizeCursor(); });
+    // Also fires when the pointer moves onto an embedded video, which draws its own cursor
+    root.addEventListener("mouseleave", function() { ptrVisible = false; });
+    motionListeners.push(function(reduced) { if (reduced) restoreNativeCursor(); });
   }
 
   /* ---------- Fade-ins ---------- */

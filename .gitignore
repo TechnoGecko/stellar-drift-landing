@@ -4,3 +4,5 @@
 !.dev.vars.example
 .env*
 !.env.example
+home-mockup.html
+work-mockup.html

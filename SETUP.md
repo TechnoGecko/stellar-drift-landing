@@ -88,6 +88,16 @@ Set on `<body>`:
 - `data-sky`: `drift` (default), `warp` (flying through stars), `pulse` (stars beat to a tempo), `still` (sparse and calm)
 - `data-section`: `games` or `music` changes the accent color
 
+## Cursor and phone tilt
+
+Both live in `public/assets/site.js` and turn themselves off for visitors with "reduce motion" set.
+
+- Cursor: mouse only. `RING_SIZE` and `MAX_TRAIL` near the top of that section are the easy things to adjust.
+  Text fields keep the normal cursor, and `/resume/` doesn't load the script, so it's unaffected.
+- Tilt: phones only, on any page whose sky uses `mouse` or `tilt`. `TILT_RANGE` sets the sensitivity.
+  Where the browser allows it, tilt just works. iPhones show a small prompt first, because they
+  require a tap and permission. Dismissing or declining it is remembered, so it won't come back.
+
 ## Updating styles or scripts
 
 `/assets/*` is cached for an hour, so when you change `site.css` or `site.js` in a way the pages
